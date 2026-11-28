@@ -20,6 +20,8 @@ func _initialize() -> void:
 	test_quadrant_symmetry()
 	test_build_spin()
 	test_cache_and_png()
+	test_build_rotated_anim()
+	test_rotated_anim_shared_expansion()
 
 	if failure_count == 0:
 		print("test_atlas_builder: ALL PASS")
@@ -126,6 +128,126 @@ func test_build_rotated() -> void:
 	check(TKSpriteAtlasBuilder.direction_to_frame_index(-64, 16) == 12, "負の方向番号が折り返されていない")
 	check(TKSpriteAtlasBuilder.direction_to_frame_index(255, 256) == 255, "roughness=0 の 1:1 対応になっていない")
 # [test_build_rotated]END
+
+
+# [blit_cel]
+# 処理内容: 帯画像の指定位置へ、別の画像を1コマ分として書き込みます。
+# 引数 strip: 書き込み先の帯画像です。
+# 引数 cel:   書き込むコマ画像です。
+# 引数 index: コマ番号（左から 0 始まり）です。
+# 戻り値: なし
+func blit_cel(strip: Image, cel: Image, index: int) -> void:
+	strip.blit_rect(cel, Rect2i(Vector2i.ZERO, cel.get_size()), Vector2i(index * cel.get_width(), 0))
+# [blit_cel]END
+
+
+# [rows_equal]
+# 処理内容: アニメ付きアトラスの1行と、1枚絵の回転アトラスが画素まで一致するか調べます。
+# 引数 anim_result:   アニメ付きの生成結果です。
+# 引数 row:           比べる行（コマ番号）です。
+# 引数 single_result: 1枚絵の生成結果です。
+# 戻り値: 一致すれば true です。
+func rows_equal(anim_result: Dictionary, row: int, single_result: Dictionary) -> bool:
+	var anim_img: Image = anim_result["image"]
+	var single_img: Image = single_result["image"]
+	var frame_size: Vector2i = single_result["frame_size"]
+	if anim_result["frame_size"] != frame_size or anim_img.get_width() != single_img.get_width():
+		return false
+	for y in range(frame_size.y):
+		for x in range(single_img.get_width()):
+			if anim_img.get_pixel(x, row * frame_size.y + y) != single_img.get_pixel(x, y):
+				return false
+	return true
+# [rows_equal]END
+
+
+# [test_build_rotated_anim]
+# 処理内容: 横に並んだコマが「行 = コマ、列 = 方向」へ展開され、frame_count 省略時は
+#           従来と同一になることを確認します。
+# 戻り値: なし
+func test_build_rotated_anim() -> void:
+	var arrow: Image = make_arrow_image(17)
+	var arrow_b: Image = make_arrow_image(17)
+	arrow_b.set_pixel(8, 9, Color(0, 1, 0, 1))  # 2コマ目だけ印を足して区別します。
+	var strip := Image.create_empty(17 * 3, 17, false, Image.FORMAT_RGBA8)
+	blit_cel(strip, arrow, 0)
+	blit_cel(strip, arrow_b, 1)
+	blit_cel(strip, arrow, 2)
+
+	# frame_count 1 は従来の呼び出しと画素まで同一です。
+	var legacy: Dictionary = TKSpriteAtlasBuilder.build_rotated_from_image(arrow, Rect2i(0, 0, 17, 17), 0, 4)
+	var one: Dictionary = TKSpriteAtlasBuilder.build_rotated_from_image(strip, Rect2i(0, 0, 17, 17), 0, 4, Callable(), 1)
+	check(int(one["total_frames"]) == 16, "anim_count=1 のフレーム数が 16 でない")
+	check((one["image"] as Image).get_size() == (legacy["image"] as Image).get_size(), "anim_count=1 のアトラスサイズが従来と違う")
+	check(rows_equal(one, 0, legacy), "anim_count=1 の画素が従来と違う")
+	check(one["frames"] == legacy["frames"], "anim_count=1 のフレーム矩形が従来と違う")
+
+	var progress: Array = [0, 0]
+	var callback: Callable = func(done: int, total: int) -> void:
+		progress[0] = done
+		progress[1] = total
+	var anim: Dictionary = TKSpriteAtlasBuilder.build_rotated_from_image(strip, Rect2i(0, 0, 17, 17), 0, 4, callback, 3)
+	check(not anim.is_empty(), "anim_count=3 の生成が失敗した")
+	check(int(anim["total_frames"]) == 48, "anim_count=3 のフレーム数が 48 でない: %d" % int(anim["total_frames"]))
+	check(int(anim["direction_count"]) == 16 and int(anim["anim_count"]) == 3, "direction_count / anim_count が不正")
+	check(progress[0] == 12 and progress[1] == 12, "anim_count=3 の進捗コールバックの値が不正: %s" % str(progress))
+	var frame_size: Vector2i = anim["frame_size"]
+	var image: Image = anim["image"]
+	check(image.get_width() == 16 * frame_size.x and image.get_height() == 3 * frame_size.y, "アトラスが 16列×3行 になっていない")
+	var frames: Array = anim["frames"]
+	check(frames[16] == Rect2(0, frame_size.y, frame_size.x, frame_size.y), "2行目の先頭フレーム矩形が不正")
+	check(frames[47] == Rect2(15 * frame_size.x, 2 * frame_size.y, frame_size.x, frame_size.y), "最終フレーム矩形が不正")
+
+	# 各行は、そのコマ1枚を回転させた結果と一致します。
+	var single_b: Dictionary = TKSpriteAtlasBuilder.build_rotated_from_image(arrow_b, Rect2i(0, 0, 17, 17), 0, 4)
+	check(rows_equal(anim, 0, legacy), "1行目が1コマ目の回転と一致しない")
+	check(rows_equal(anim, 1, single_b), "2行目が2コマ目の回転と一致しない")
+	check(rows_equal(anim, 2, legacy), "3行目が3コマ目の回転と一致しない")
+
+	# コマ・方向 → フレーム番号です（roughness=4 は 16 方向）。
+	check(TKSpriteAtlasBuilder.anim_direction_to_frame_index(0, 0, 4) == 0, "コマ0・方向0 が 0 でない")
+	check(TKSpriteAtlasBuilder.anim_direction_to_frame_index(1, 64, 4) == 20, "コマ1・方向64 が 20 でない")
+	check(TKSpriteAtlasBuilder.anim_direction_to_frame_index(2, 255, 4) == 47, "コマ2・方向255 が 47 でない")
+	check(TKSpriteAtlasBuilder.anim_direction_to_frame_index(0, -64, 4) == 12, "負の方向番号が折り返されていない")
+	check(TKSpriteAtlasBuilder.anim_direction_to_frame_index(1, 64, 4) == 16 + TKSpriteAtlasBuilder.direction_to_frame_index(64, 16), "direction_to_frame_index と一致しない")
+
+	# 不正なコマ数は拒否します。
+	check(TKSpriteAtlasBuilder.build_rotated_from_image(strip, Rect2i(0, 0, 17, 17), 0, 4, Callable(), 0).is_empty(), "anim_count=0 が拒否されていない")
+# [test_build_rotated_anim]END
+
+
+# [test_rotated_anim_shared_expansion]
+# 処理内容: 1コマだけ角がはみ出す場合でも、全コマが同じフレームサイズへ拡張される
+#           ことと、キャッシュキーがコマ数で分かれることを確認します。
+# 戻り値: なし
+func test_rotated_anim_shared_expansion() -> void:
+	var small: Image = make_arrow_image(17)
+	var full := Image.create_empty(17, 17, false, Image.FORMAT_RGBA8)
+	full.fill(Color(1, 1, 1, 1))  # 全面不透明なので 45° で角がはみ出します。
+	var strip := Image.create_empty(34, 17, false, Image.FORMAT_RGBA8)
+	blit_cel(strip, small, 0)
+	blit_cel(strip, full, 1)
+
+	var anim: Dictionary = TKSpriteAtlasBuilder.build_rotated_from_image(strip, Rect2i(0, 0, 17, 17), 0, 4, Callable(), 2)
+	var single_full: Dictionary = TKSpriteAtlasBuilder.build_rotated_from_image(full, Rect2i(0, 0, 17, 17), 0, 4)
+	var frame_size: Vector2i = anim["frame_size"]
+	check(frame_size == single_full["frame_size"], "拡張後のフレームサイズが、はみ出すコマの単独生成と一致しない: %s" % str(frame_size))
+	check(frame_size.x > 17 and frame_size.y > 17, "キャンバスが拡張されていない")
+	check(rows_equal(anim, 1, single_full), "はみ出すコマの行が単独生成と一致しない")
+	check((anim["image"] as Image).get_size() == Vector2i(16 * frame_size.x, 2 * frame_size.y), "拡張後のアトラスサイズが不正")
+
+	# キャッシュキーはコマ数で分かれ、コマ数 1 は従来のキーと同じです。
+	var path: String = "user://tk_test_rot_anim_strip.png"
+	check(strip.save_png(path) == OK, "テスト用帯画像の保存に失敗")
+	TKSpriteAtlasBuilder.clear_cache()
+	TKSpriteAtlasBuilder.build_rotated(path, Rect2i(0, 0, 17, 17), 0, 4)
+	TKSpriteAtlasBuilder.build_rotated(path, Rect2i(0, 0, 17, 17), 0, 4, Callable(), 1)
+	check(TKSpriteAtlasBuilder.get_cache_count() == 1, "コマ数 1 が従来と別のキャッシュになった")
+	var cached_anim: Dictionary = TKSpriteAtlasBuilder.build_rotated(path, Rect2i(0, 0, 17, 17), 0, 4, Callable(), 2)
+	check(TKSpriteAtlasBuilder.get_cache_count() == 2, "コマ数 2 がキャッシュで区別されていない")
+	check(int(cached_anim["total_frames"]) == 32, "キャッシュ経由のコマ数 2 のフレーム数が 32 でない")
+	TKSpriteAtlasBuilder.clear_cache()
+# [test_rotated_anim_shared_expansion]END
 
 
 # [test_canvas_expansion]

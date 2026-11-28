@@ -11,6 +11,7 @@ var failure_count: int = 0
 
 const ATLAS_PATH: String = "user://tk_test_registry_atlas.png"
 const DEFS_PATH: String = "user://tk_test_registry_defs.json"
+const ANIM_DEFS_PATH: String = "user://tk_test_registry_anim_defs.json"
 
 
 # [_initialize]
@@ -24,6 +25,7 @@ func _initialize() -> void:
 	test_draw_size_scale()
 	test_missing_atlas()
 	test_lookup_by_name()
+	test_register_rotated_anim()
 
 	if failure_count == 0:
 		print("test_registry: ALL PASS")
@@ -137,6 +139,44 @@ func test_register_all() -> void:
 
 	server.free()
 # [test_register_all]END
+
+
+# [test_register_rotated_anim]
+# 処理内容: rotated に frame_count を付けると「行 = コマ、列 = 方向」のフレームで登録され、
+#           省略した rotated は従来どおり 16 枚になることを確認します。
+# 戻り値: なし
+func test_register_rotated_anim() -> void:
+	var defs: Dictionary = {
+		"version": 2,
+		"atlases": { "main": ATLAS_PATH },
+		"sprites": [
+			{ "id": 20, "name": "ROT_ANIM", "atlas": "main", "layout": "rotated",
+			  "rect": [0, 48, 16, 16], "frame_count": 3, "original_orientation": 64, "roughness": 4 },
+			{ "id": 21, "name": "ROT_PLAIN", "atlas": "main", "layout": "rotated",
+			  "rect": [0, 48, 16, 16], "original_orientation": 64, "roughness": 4 }
+		]
+	}
+	var file := FileAccess.open(ANIM_DEFS_PATH, FileAccess.WRITE)
+	check(file != null, "アニメ付き定義JSONを開けない")
+	if file == null:
+		return
+	file.store_string(JSON.stringify(defs, "  "))
+	file.close()
+
+	TKSpriteAtlasBuilder.clear_cache()
+	var server = make_server()
+	var registered_count: int = TKSpriteRegistry.register_all(server, ANIM_DEFS_PATH)
+	check(registered_count == 2, "アニメ付き rotated の登録数が 2 でない: %d" % registered_count)
+	var textures: Dictionary = server.sprite_textures
+	var anim_frames: Array = textures[20]["frames"]
+	check(anim_frames.size() == 48, "アニメ付き rotated のフレーム数が 48 でない: %d" % anim_frames.size())
+	check(anim_frames[16] == Rect2(0, 16, 16, 16), "2コマ目の先頭フレーム矩形が不正")
+	check(anim_frames[47] == Rect2(240, 32, 16, 16), "最終フレーム矩形が不正")
+	check((textures[21]["frames"] as Array).size() == 16, "frame_count なしの rotated が 16 枚でない")
+	check((textures[20]["texture"] as Texture2D).get_height() == 48, "アニメ付き rotated のアトラス高さが 3 行分でない")
+	server.free()
+	TKSpriteAtlasBuilder.clear_cache()
+# [test_register_rotated_anim]END
 
 
 # [test_draw_size_scale]

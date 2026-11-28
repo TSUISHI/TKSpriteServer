@@ -41,7 +41,7 @@ English: see [sprite_definitions.md](sprite_definitions.md).
 | `layout` | String | — | `single` / `row` / `frames` / `rotated` / `spin` |
 | `rect` | `[x, y, w, h]` | — | 元矩形。`frames` 以外のレイアウトで必須 |
 | `frames` | `[[x, y, w, h], ...]` | — | 矩形の明示列挙。`frames` 専用 |
-| `frame_count` | int | — | `row` と `spin` のフレーム数 |
+| `frame_count` | int | — | `row` と `spin` のフレーム数。`rotated` ではアニメのコマ数（既定 `1`） |
 | `draw_size` | `[w, h]` | フレームサイズ | 画面上の描画サイズ |
 | `original_orientation` | int | `64` | 元絵が向いている方向（`rotated` / `spin`） |
 | `roughness` | int | `4` | `rotated` の生成方向数。`0`〜`6` |
@@ -68,6 +68,21 @@ English: see [sprite_definitions.md](sprite_definitions.md).
 
 **`rotated`** — `rect` の 1 枚絵から全方向のフレームを、登録時に
 `TKSpriteAtlasBuilder.build_rotated()` で生成します。
+
+`frame_count` を付けると、`rect` を先頭に横へ並んだ `frame_count` 枚をアニメのコマとして
+読み、**行 = コマ、列 = 方向**のアトラスへ展開します（画像は `row` と同じく横に並べて
+描けば足ります）。フレーム番号は `コマ番号 × 方向数 + 方向列` です。
+
+```json
+{ "id": 5, "name": "MISSILE", "atlas": "main", "layout": "rotated",
+  "rect": [0, 64, 16, 16], "frame_count": 4,
+  "original_orientation": 64, "roughness": 3 }
+```
+
+- 総フレーム数は `方向数 × frame_count` です（上の例は 32 × 4 = 128 枚）。
+- 45° 回転のはみ出しによるキャンバス拡張は全コマ共通で決まるため、フレームサイズは揃います。
+- `durations` / `offsets` / `tags` はコマ数（`frame_count`）を基準に書きます。
+- `frame_count` を省略した場合（`1`）は、従来の 1 枚絵の回転とまったく同じ結果です。
 
 **`spin`** — 1 枚絵からその場で回る等間隔アニメ `frame_count` 枚を生成します。コインや
 アイテム向けです。

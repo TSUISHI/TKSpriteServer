@@ -18,6 +18,7 @@ var failure_count: int = 0
 func _initialize() -> void:
 	test_v1_load()
 	test_frames_and_counts()
+	test_rotated_animation_counts()
 	test_roundtrip_v2()
 	test_keep_v1()
 	test_v2_validation()
@@ -134,6 +135,46 @@ func test_frames_and_counts() -> void:
 	rot["roughness"] = 6
 	check(TKSpriteDefinitions.get_frame_count(rot) == 4, "roughness=6 の枚数が 4 でない")
 # [test_frames_and_counts]END
+
+
+# [test_rotated_animation_counts]
+# 処理内容: rotated のアニメコマ数、付随配列の検証、frame_count と帯の妥当性を確認します。
+# 戻り値: なし
+func test_rotated_animation_counts() -> void:
+	var default_sprite: Dictionary = {
+		"id": 10, "name": "ROT_DEFAULT", "atlas": "main", "layout": "rotated",
+		"rect": [0, 0, 16, 16], "roughness": 4
+	}
+	check(TKSpriteDefinitions.get_frame_count(default_sprite) == 16, "frame_count 省略の rotated が 16 枚でない")
+
+	var animated_sprite: Dictionary = default_sprite.duplicate(true)
+	animated_sprite["roughness"] = 3
+	animated_sprite["frame_count"] = 4
+	check(TKSpriteDefinitions.get_frame_count(animated_sprite) == 128, "rotated frame_count=4 roughness=3 が 128 枚でない")
+	check(TKSpriteDefinitions.get_anim_frame_count(animated_sprite) == 4, "rotated のアニメコマ数が 4 でない")
+
+	var defs: Dictionary = {"atlases": {"main": "res://main.png"}, "sprites": [animated_sprite]}
+	animated_sprite["durations"] = [100, 100, 100, 100]
+	var messages: PackedStringArray = TKSpriteDefinitions.validate(defs)
+	check(not messages.has("ERROR: [10:ROT_DEFAULT] durations の要素数 4 がフレーム数 4 と一致しません。"), "rotated durations 4要素が ERROR になった")
+
+	animated_sprite["durations"] = [100, 100, 100, 100, 100]
+	messages = TKSpriteDefinitions.validate(defs)
+	check("\n".join(messages).contains("durations の要素数 5 がフレーム数 4 と一致しません。"), "rotated durations 5要素を検出できていない")
+
+	var invalid_count: Dictionary = animated_sprite.duplicate(true)
+	invalid_count["frame_count"] = 0
+	defs["sprites"] = [invalid_count]
+	messages = TKSpriteDefinitions.validate(defs)
+	check("\n".join(messages).contains("layout=rotated の frame_count は正の値が必要です。"), "rotated frame_count=0 を検出できていない")
+
+	var overflow: Dictionary = animated_sprite.duplicate(true)
+	overflow["durations"] = []
+	defs["sprites"] = [overflow]
+	messages = TKSpriteDefinitions.validate(defs, {"main": Vector2i(63, 16)})
+	var overflow_messages: String = "\n".join(messages)
+	check(overflow_messages.contains("矩形") and overflow_messages.contains("64") and overflow_messages.contains("アトラス範囲"), "rotated の帯のはみ出しを検出できていない")
+# [test_rotated_animation_counts]END
 
 
 # [test_roundtrip_v2]

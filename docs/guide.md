@@ -116,7 +116,7 @@ shimmer when a low resolution is scaled up.
 
 Windows x86_64 binaries are bundled. On other platforms nothing breaks — the addon falls
 back to a pure GDScript backend with the same API and the same visual result, just
-slower. You can check which one you got at run time with `TKSpriteServer.get_backend_name()`.
+slower. You can check which one you got at run time with `TKSpriteServer.get_backend_name(server)`.
 
 ## 4. Your first sprite
 
@@ -325,8 +325,24 @@ At run time, convert an angle to a frame:
 
 ```gdscript
 var direction: int = int(velocity.angle() / TAU * 256.0) & 255
-var frame: int = TKSpriteAtlasBuilder.direction_to_frame_index(direction, 3)
+var frame: int = TKSpriteAtlasBuilder.direction_to_frame_index(direction, 32)  # roughness=3 is 32 directions
 _server.update_sprite(_link_id, pos, frame)
+```
+
+For something that turns *and* animates — a flapping bird, a missile with a flickering
+flame — add `frame_count` to the `rotated` entry. Draw the cels side by side as for `row`;
+at load the atlas is rearranged into rows = cels, columns = directions. At run time the
+frame is a couple of integer operations, so rotation still costs nothing.
+
+```gdscript
+# Computed once at registration.
+const ROUGHNESS := 3
+const DIRS := 256 >> ROUGHNESS   # 32 directions
+
+# Every frame. Drive the cels from one shared tick instead of a timer per sprite.
+var anim: int = ((tick >> 2) + phase) & 3          # 4 cels, advancing every 4 ticks
+var frame: int = anim * DIRS + (direction >> ROUGHNESS)
+_server.update_sprite(_link_id, pos, frame, Color.WHITE, -1, -1)
 ```
 
 For an object that spins in place instead — a coin, a pickup — use `layout: "spin"` with

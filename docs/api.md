@@ -237,7 +237,7 @@ A full turn is **256 directions**, increasing clockwise. Direction `0` points ri
 down, `128` left, `192` up. `original_orientation` tells the builder which way the source
 image already points.
 
-### `static build_rotated(image_path, crop_rect: Rect2i, original_orientation := 64, roughness := 4, progress_callback := Callable()) -> Dictionary`
+### `static build_rotated(image_path, crop_rect: Rect2i, original_orientation := 64, roughness := 4, progress_callback := Callable(), anim_count := 1) -> Dictionary`
 
 Builds one frame per direction. `roughness` trades frames for memory:
 
@@ -253,6 +253,13 @@ generation costs a quarter of the naive approach. Rotation is nearest-neighbour,
 keeps pixel art crisp, and the canvas is expanded automatically when a 45° rotation would
 clip the corners.
 
+With `anim_count` of 2 or more, the `anim_count` cels laid out horizontally from
+`crop_rect` are expanded into an atlas of **rows = cels, columns = directions**. The result
+gains `direction_count` and `anim_count`, and `frames` is row-major
+(frame index = `cel * direction_count + direction_column`). The 45° canvas expansion is
+decided once for all cels. `anim_count = 1` is identical to the previous output and keeps
+the same cache key.
+
 `build_rotated_from_image(source: Image, ...)` is the same without file loading or caching.
 
 ### `static build_spin(image_path, crop_rect: Rect2i, original_orientation: int, frame_count: int, visual_period_dirs := 256) -> Dictionary`
@@ -267,7 +274,8 @@ Builds an evenly spaced spin animation for objects that rotate in place, such as
 
 | Method | Description |
 |---|---|
-| `static direction_to_frame_index(direction: int, roughness: int) -> int` | Maps a direction number to a frame in a rotated atlas |
+| `static direction_to_frame_index(direction: int, total_frames: int) -> int` | Maps a direction number to a frame in a rotated atlas (`total_frames` = direction count) |
+| `static anim_direction_to_frame_index(anim: int, direction: int, roughness: int) -> int` | Maps a cel and a direction to a frame in an animated rotated atlas |
 | `static rotate_image_nearest(source: Image, angle_rad: float, out_w: int, out_h: int) -> Image` | The nearest-neighbour rotation used internally |
 | `static load_source_image(path: String) -> Image` | Loads an image, including files Godot has not imported |
 | `static save_atlas_png(result: Dictionary, path: String) -> bool` | Writes a generated atlas out, e.g. to bake it |

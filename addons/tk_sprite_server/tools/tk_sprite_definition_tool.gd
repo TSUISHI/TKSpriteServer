@@ -618,24 +618,38 @@ func ensure_rotation_preview() -> void:
     # フレーム数と「フレーム番号→方向番号」の刻みを決めます。
     var orientation: int = int(sprite.get("original_orientation", 64))
     var total_frames: int = 0
+    var anim_count: int = 1
     var dir_step: float = 0.0
     if layout == SpriteDefs.LAYOUT_ROTATED:
         var roughness: int = clampi(int(sprite.get("roughness", 4)), 0, 6)
-        total_frames = 4 * (64 >> roughness)
-        dir_step = 256.0 / float(total_frames)
+        anim_count = maxi(int(sprite.get("frame_count", 1)), 1)
+        var rotated_direction_count: int = 4 * (64 >> roughness)
+        total_frames = rotated_direction_count * anim_count
+        dir_step = 256.0 / float(rotated_direction_count)
     else:
         total_frames = maxi(int(sprite.get("frame_count", 1)), 1)
         dir_step = float(int(sprite.get("visual_period_dirs", 256))) / float(total_frames)
 
-    # 横一列のプレビューアトラスを生成します。
-    var atlas := Image.create_empty(total_frames * fw, fh, false, Image.FORMAT_RGBA8)
+    # rotatedは行=アニメのコマ、列=回転方向のプレビューアトラスを生成します。
+    var direction_count: int = total_frames / anim_count if layout == SpriteDefs.LAYOUT_ROTATED else total_frames
+    var atlas_width: int = direction_count * fw if layout == SpriteDefs.LAYOUT_ROTATED else total_frames * fw
+    var atlas_height: int = anim_count * fh if layout == SpriteDefs.LAYOUT_ROTATED else fh
+    var atlas := Image.create_empty(atlas_width, atlas_height, false, Image.FORMAT_RGBA8)
     var frames: Array[Rect2] = []
     for frame_index in range(total_frames):
-        var dir_no: float = float(frame_index) * dir_step
+        var anim_index: int = frame_index / direction_count if layout == SpriteDefs.LAYOUT_ROTATED else 0
+        var direction_index: int = frame_index % direction_count if layout == SpriteDefs.LAYOUT_ROTATED else frame_index
+        var dir_no: float = float(direction_index) * dir_step
         var angle_rad: float = (dir_no - float(orientation)) * (TAU / 256.0)
-        var frame_img: Image = AtlasBuilder.rotate_image_nearest(src, angle_rad, fw, fh)
-        atlas.blit_rect(frame_img, Rect2i(0, 0, fw, fh), Vector2i(frame_index * fw, 0))
-        frames.append(Rect2(float(frame_index * fw), 0.0, float(fw), float(fh)))
+        var frame_src: Image = src
+        if layout == SpriteDefs.LAYOUT_ROTATED and anim_index > 0:
+            frame_src = Image.create_empty(fw, fh, false, Image.FORMAT_RGBA8)
+            frame_src.blit_rect(full_image, Rect2i(int(r[0]) + anim_index * fw, int(r[1]), fw, fh), Vector2i.ZERO)
+        var frame_img: Image = AtlasBuilder.rotate_image_nearest(frame_src, angle_rad, fw, fh)
+        var atlas_x: int = direction_index * fw if layout == SpriteDefs.LAYOUT_ROTATED else frame_index * fw
+        var atlas_y: int = anim_index * fh
+        atlas.blit_rect(frame_img, Rect2i(0, 0, fw, fh), Vector2i(atlas_x, atlas_y))
+        frames.append(Rect2(float(atlas_x), float(atlas_y), float(fw), float(fh)))
     rotation_preview_texture = ImageTexture.create_from_image(atlas)
     rotation_preview_frames = frames
     return  # end of function
@@ -770,7 +784,7 @@ func update_param_visibility() -> void:
     var layout: String = String(sprite.get("layout", SpriteDefs.LAYOUT_SINGLE)) if not sprite.is_empty() else ""
     var is_rotated: bool = layout == SpriteDefs.LAYOUT_ROTATED
     var is_spin: bool = layout == SpriteDefs.LAYOUT_SPIN
-    param_rows["frame_count"].visible = layout == SpriteDefs.LAYOUT_ROW or is_spin
+    param_rows["frame_count"].visible = layout == SpriteDefs.LAYOUT_ROW or is_rotated or is_spin
     param_rows["orientation"].visible = is_rotated or is_spin
     param_rows["roughness"].visible = is_rotated
     param_rows["vpd"].visible = is_spin

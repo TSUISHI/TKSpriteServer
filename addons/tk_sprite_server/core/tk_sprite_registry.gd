@@ -132,7 +132,9 @@ static func build_registration_entry(
 				crop_rect,
 				int(sprite.get("original_orientation", DEFAULT_ORIGINAL_ORIENTATION)),
 				int(sprite.get("roughness", DEFAULT_ROUGHNESS)),
-				progress_callback
+				progress_callback,
+				# アニメのコマ数です。省略時 1 は従来の 1 枚絵の回転と同一です。
+				maxi(int(sprite.get("frame_count", 1)), 1)
 			)
 		else:
 			built = TKSpriteAtlasBuilder.build_spin(

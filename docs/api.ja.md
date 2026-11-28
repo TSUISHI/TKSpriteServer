@@ -232,7 +232,7 @@ v1 ファイルはそのまま読め、戻り値は常に v2 形式なので、�
 1 周を **256 方向**とし、時計回りに増えます。`0` が右、`64` が下、`128` が左、`192` が上です。
 `original_orientation` は元絵がどちらを向いているかを表します。
 
-### `static build_rotated(image_path, crop_rect: Rect2i, original_orientation := 64, roughness := 4, progress_callback := Callable()) -> Dictionary`
+### `static build_rotated(image_path, crop_rect: Rect2i, original_orientation := 64, roughness := 4, progress_callback := Callable(), anim_count := 1) -> Dictionary`
 
 方向ごとに 1 フレームを生成します。`roughness` は枚数とメモリの兼ね合いです。
 
@@ -245,6 +245,12 @@ v1 ファイルはそのまま読め、戻り値は常に v2 形式なので、�
 
 実回転は第 1 象限のみで、残り 3 象限は反転で展開するため、生成コストは素朴な方法の 1/4 です。
 回転は最近傍補間でドット絵が滲まず、45° 回転で角が欠ける場合はキャンバスを自動拡張します。
+
+`anim_count` を 2 以上にすると、`crop_rect` を先頭に横へ並んだ `anim_count` 枚を
+**行 = コマ、列 = 方向**のアトラスへ展開します。戻り値には `direction_count` と `anim_count` が
+加わり、`frames` は行優先（フレーム番号 = `コマ × direction_count + 方向列`）です。
+はみ出しによるキャンバス拡張は全コマ共通で 1 回だけ決まります。`anim_count = 1` の結果は
+従来と同一で、キャッシュキーも変わりません。
 
 `build_rotated_from_image(source: Image, ...)` はファイル読み込みとキャッシュを伴わない版です。
 
@@ -259,7 +265,8 @@ v1 ファイルはそのまま読め、戻り値は常に v2 形式なので、�
 
 | メソッド | 内容 |
 |---|---|
-| `static direction_to_frame_index(direction: int, roughness: int) -> int` | 方向番号を回転アトラスのフレーム番号へ |
+| `static direction_to_frame_index(direction: int, total_frames: int) -> int` | 方向番号を回転アトラスのフレーム番号へ（`total_frames` は方向数） |
+| `static anim_direction_to_frame_index(anim: int, direction: int, roughness: int) -> int` | アニメ付き回転アトラスで、コマ番号と方向番号からフレーム番号へ |
 | `static rotate_image_nearest(source: Image, angle_rad: float, out_w: int, out_h: int) -> Image` | 内部で使う最近傍回転 |
 | `static load_source_image(path: String) -> Image` | 未インポートのファイルも読める画像読み込み |
 | `static save_atlas_png(result: Dictionary, path: String) -> bool` | 生成結果の書き出し（焼き込み用） |

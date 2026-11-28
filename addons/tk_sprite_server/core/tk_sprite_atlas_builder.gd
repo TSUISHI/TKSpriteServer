@@ -29,6 +29,8 @@ const ROUGHNESS_MIN: int = 0
 const ROUGHNESS_MAX: int = 6
 # 1周のラジアンです。
 const FULL_ROTATION_RAD: float = 2.0 * PI
+# 生成アトラスの幅・高さの上限の目安です（これを超えると警告します）。
+const MAX_TEXTURE_SIZE: int = 16384
 
 # 生成結果のプロセス内キャッシュです（キー: _make_cache_key() の文字列）。
 # 同一パラメータでの再生成を避けます。clear_cache() で解放できます。
@@ -42,16 +44,23 @@ static var _atlas_cache: Dictionary = {}
 # 引数 original_orientation:  元画像が向いている方向番号です（既定 64 = 真下）。
 # 引数 roughness:             生成精度 0〜6 です（既定 4 = 16方向）。
 # 引数 progress_callback:     func(done: int, total: int) を受け取る任意のコールバックです。
+# 引数 anim_count:            アニメのコマ数です（既定 1）。crop_rect を先頭に横へ並んだ
+#                             anim_count 枚を、行 = コマ・列 = 方向のアトラスへ展開します。
 # 戻り値: { "texture": ImageTexture, "frames": Array[Rect2], "image": Image,
-#          "frame_size": Vector2i, "total_frames": int }。失敗時は空 Dictionary です。
+#          "frame_size": Vector2i, "total_frames": int, "direction_count": int,
+#          "anim_count": int }。失敗時は空 Dictionary です。
+#          フレーム番号は anim * direction_count + 方向列 です（行優先）。
 static func build_rotated(
 	image_path: String,
 	crop_rect: Rect2i,
 	original_orientation: int = 64,
 	roughness: int = 4,
-	progress_callback: Callable = Callable()
+	progress_callback: Callable = Callable(),
+	anim_count: int = 1
 ) -> Dictionary:
-	var cache_key: String = _make_cache_key("rot", image_path, crop_rect, original_orientation, roughness, 0)
+	anim_count = maxi(anim_count, 1)
+	# コマ数 1 のキーは従来と同じにします（param_b = 0）。
+	var cache_key: String = _make_cache_key("rot", image_path, crop_rect, original_orientation, roughness, 0 if anim_count == 1 else anim_count)
 	if _atlas_cache.has(cache_key):
 		return (_atlas_cache[cache_key] as Dictionary).duplicate()
 
@@ -60,7 +69,7 @@ static func build_rotated(
 		push_warning("TKSpriteAtlasBuilder: 画像を読み込めませんでした: " + image_path)
 		return {}
 
-	var result: Dictionary = build_rotated_from_image(source, crop_rect, original_orientation, roughness, progress_callback)
+	var result: Dictionary = build_rotated_from_image(source, crop_rect, original_orientation, roughness, progress_callback, anim_count)
 	if not result.is_empty():
 		_atlas_cache[cache_key] = result
 	return result.duplicate()
@@ -70,20 +79,24 @@ static func build_rotated(
 # [build_rotated_from_image]
 # 処理内容: Image から全方向の回転アトラスを生成します。キャッシュは使いません。
 #           第1象限だけを実回転で作り、残り3象限は反転で展開します（実回転が1/4）。
+#           anim_count > 1 のときは、横に並んだコマを1行ずつ展開します
+#           （行 = コマ、列 = 方向）。anim_count = 1 の結果は従来と同一です。
 # 引数 source:               元画像です。
-# 引数 crop_rect:            元画像から切り取る領域です。
+# 引数 crop_rect:            元画像から切り取る領域（先頭のコマ）です。
 # 引数 original_orientation: 元画像が向いている方向番号です。
 # 引数 roughness:            生成精度 0〜6 です。
 # 引数 progress_callback:    func(done: int, total: int) の任意コールバックです。
+# 引数 anim_count:           アニメのコマ数です（既定 1）。
 # 戻り値: build_rotated() と同じ Dictionary です。失敗時は空 Dictionary です。
 static func build_rotated_from_image(
 	source: Image,
 	crop_rect: Rect2i,
 	original_orientation: int = 64,
 	roughness: int = 4,
-	progress_callback: Callable = Callable()
+	progress_callback: Callable = Callable(),
+	anim_count: int = 1
 ) -> Dictionary:
-	if source == null or crop_rect.size.x <= 0 or crop_rect.size.y <= 0:
+	if source == null or crop_rect.size.x <= 0 or crop_rect.size.y <= 0 or anim_count <= 0:
 		push_warning("TKSpriteAtlasBuilder: build_rotated_from_image の引数が不正です。")
 		return {}
 
@@ -94,57 +107,105 @@ static func build_rotated_from_image(
 	var frame_w: int = crop_rect.size.x
 	var frame_h: int = crop_rect.size.y
 
-	# 切り取り領域を独立した Image として抽出します（元画像は変更しません）。
-	var src_cropped := Image.create_empty(frame_w, frame_h, false, Image.FORMAT_RGBA8)
-	src_cropped.blit_rect(source, crop_rect, Vector2i.ZERO)
+	# 各コマを独立した Image として抽出します（元画像は変更しません）。
+	# コマ a は crop_rect を a 枚分だけ右へずらした領域です。
+	var cels: Array = []
+	cels.resize(anim_count)
+	for anim_index in range(anim_count):
+		var cel := Image.create_empty(frame_w, frame_h, false, Image.FORMAT_RGBA8)
+		var cel_rect := Rect2i(crop_rect.position.x + frame_w * anim_index, crop_rect.position.y, frame_w, frame_h)
+		cel.blit_rect(source, cel_rect, Vector2i.ZERO)
+		cels[anim_index] = cel
 
-	# ── STEP 1: 方向0（右向き）フレームを生成します ────────────────────────────
+	# ── STEP 1: 各コマの方向0（右向き）フレームを生成します ──────────────────────
 	# 元画像は original_orientation 方向を向いているため、方向0へ揃えるには
 	# 反時計回りに original_orientation 方向分だけ戻します。
 	var dir0_angle_rad: float = float(-original_orientation) * (FULL_ROTATION_RAD / float(DIRECTION_RESOLUTION))
-	var dir0_img: Image = rotate_image_nearest(src_cropped, dir0_angle_rad, frame_w, frame_h)
+	var dir0_imgs: Array = []
+	dir0_imgs.resize(anim_count)
+	for anim_index in range(anim_count):
+		dir0_imgs[anim_index] = rotate_image_nearest(cels[anim_index], dir0_angle_rad, frame_w, frame_h)
 
-	# ── STEP 2: 45°回転時のはみ出し検査とキャンバス拡張（1回だけ）──────────────
+	# ── STEP 2: 45°回転時のはみ出し検査とキャンバス拡張（全コマ共通で1回だけ）────
+	# コマごとに拡張するとフレームの大きさが揃わず絵が揺れるため、全コマの最大値で決めます。
 	if roughness <= 5:
-		var extent: Vector2 = _measure_diagonal_extent(dir0_img)
+		var extent := Vector2.ZERO
+		for anim_index in range(anim_count):
+			var cel_extent: Vector2 = _measure_diagonal_extent(dir0_imgs[anim_index])
+			extent = Vector2(maxf(extent.x, cel_extent.x), maxf(extent.y, cel_extent.y))
 		var overflow_x: bool = extent.x > float(frame_w) * 0.5
 		var overflow_y: bool = extent.y > float(frame_h) * 0.5
 		if overflow_x or overflow_y:
 			# 中心を保ったまま両側へ均等に拡張し、方向0フレームを作り直します。
 			var new_w: int = maxi(frame_w, ceili(extent.x * 2.0 + 1.0))
 			var new_h: int = maxi(frame_h, ceili(extent.y * 2.0 + 1.0))
-			dir0_img = rotate_image_nearest(src_cropped, dir0_angle_rad, new_w, new_h)
+			for anim_index in range(anim_count):
+				dir0_imgs[anim_index] = rotate_image_nearest(cels[anim_index], dir0_angle_rad, new_w, new_h)
 			frame_w = new_w
 			frame_h = new_h
 
-	# ── STEP 3: 第1象限のフレームを方向昇順で生成します ────────────────────────
 	# frames_per_quadrant = 64 >> roughness、フレームi の方向番号 = i << roughness。
 	var frames_per_quadrant: int = DIRECTIONS_PER_QUADRANT >> roughness
-	var q0_frames: Array = []
-	q0_frames.resize(frames_per_quadrant)
-	q0_frames[0] = dir0_img
+	var direction_count: int = frames_per_quadrant * 4
+	var atlas_w: int = direction_count * frame_w
+	var atlas_h: int = anim_count * frame_h
+	if atlas_w > MAX_TEXTURE_SIZE or atlas_h > MAX_TEXTURE_SIZE:
+		push_warning("TKSpriteAtlasBuilder: 回転アトラス %dx%d がテクスチャ上限 %d を超えます。roughness かコマ数を見直してください。" \
+			% [atlas_w, atlas_h, MAX_TEXTURE_SIZE])
+	var atlas_img := Image.create_empty(atlas_w, atlas_h, false, Image.FORMAT_RGBA8)
 
 	var has_progress: bool = progress_callback.is_valid()
-	if has_progress:
-		progress_callback.call(1, frames_per_quadrant)
+	var progress_total: int = frames_per_quadrant * anim_count
 
-	# 各フレームは常に元画像から1回の回転で作ります。二段階回転を避けることで、
-	# 最近傍サンプリングの丸め誤差がフレーム間で累積しません。
-	for frame_index in range(1, frames_per_quadrant):
-		var dir_no: int = frame_index << roughness
-		var angle_rad: float = float(dir_no - original_orientation) * (FULL_ROTATION_RAD / float(DIRECTION_RESOLUTION))
-		q0_frames[frame_index] = rotate_image_nearest(src_cropped, angle_rad, frame_w, frame_h)
+	for anim_index in range(anim_count):
+		# ── STEP 3: 第1象限のフレームを方向昇順で生成します ──────────────────────
+		var progress_base: int = frames_per_quadrant * anim_index
+		var q0_frames: Array = []
+		q0_frames.resize(frames_per_quadrant)
+		q0_frames[0] = dir0_imgs[anim_index]
 		if has_progress:
-			progress_callback.call(frame_index + 1, frames_per_quadrant)
+			progress_callback.call(progress_base + 1, progress_total)
 
-	# ── STEP 4: 反転演算で4象限（全方向）へ展開します ──────────────────────────
-	#   象限0 (方向  0〜 63): src[qi]      反転なし
-	#   象限1 (方向 64〜127): src[N-1-qi]  水平反転
-	#   象限2 (方向128〜191): src[qi]      水平+垂直反転（=180°回転）
-	#   象限3 (方向192〜255): src[N-1-qi]  垂直反転
-	# 象限1・3でソースを逆順にするのは、象限の境界で絵が連続するようにするためです。
+		# 各フレームは常に元画像から1回の回転で作ります。二段階回転を避けることで、
+		# 最近傍サンプリングの丸め誤差がフレーム間で累積しません。
+		for frame_index in range(1, frames_per_quadrant):
+			var dir_no: int = frame_index << roughness
+			var angle_rad: float = float(dir_no - original_orientation) * (FULL_ROTATION_RAD / float(DIRECTION_RESOLUTION))
+			q0_frames[frame_index] = rotate_image_nearest(cels[anim_index], angle_rad, frame_w, frame_h)
+			if has_progress:
+				progress_callback.call(progress_base + frame_index + 1, progress_total)
+
+		# ── STEP 4: 反転演算で4象限（全方向）へ展開し、このコマの行へ並べます ────
+		_blit_quadrants(atlas_img, q0_frames, frames_per_quadrant, frame_w, frame_h, anim_index * frame_h)
+		# 中間画像への参照を切り、RefCounted に解放させます。
+		q0_frames.clear()
+
+	cels.clear()
+	dir0_imgs.clear()
+
+	var result: Dictionary = _make_result(atlas_img, direction_count, frame_w, frame_h, anim_count)
+	result["direction_count"] = direction_count
+	result["anim_count"] = anim_count
+	return result
+# [build_rotated_from_image]END
+
+
+# [_blit_quadrants]
+# 処理内容: 第1象限のフレーム列を反転で4象限へ展開し、アトラスの1行へ書き込みます。
+#   象限0 (方向  0〜 63): src[qi]      反転なし
+#   象限1 (方向 64〜127): src[N-1-qi]  水平反転
+#   象限2 (方向128〜191): src[qi]      水平+垂直反転（=180°回転）
+#   象限3 (方向192〜255): src[N-1-qi]  垂直反転
+# 象限1・3でソースを逆順にするのは、象限の境界で絵が連続するようにするためです。
+# 引数 atlas_img:           書き込み先のアトラス画像です。
+# 引数 q0_frames:           第1象限のフレーム（Image）配列です。
+# 引数 frames_per_quadrant: 1象限あたりのフレーム数です。
+# 引数 frame_w:             1フレームの幅です。
+# 引数 frame_h:             1フレームの高さです。
+# 引数 row_y:               書き込む行の y 座標です。
+# 戻り値: なし
+static func _blit_quadrants(atlas_img: Image, q0_frames: Array, frames_per_quadrant: int, frame_w: int, frame_h: int, row_y: int) -> void:
 	var total_frames: int = frames_per_quadrant * 4
-	var atlas_img := Image.create_empty(total_frames * frame_w, frame_h, false, Image.FORMAT_RGBA8)
 	for atlas_index in range(total_frames):
 		var quadrant: int = atlas_index / frames_per_quadrant
 		var quadrant_index: int = atlas_index % frames_per_quadrant
@@ -170,13 +231,8 @@ static func build_rotated_from_image(
 			frame_img.flip_x()
 		if flip_v:
 			frame_img.flip_y()
-		atlas_img.blit_rect(frame_img, Rect2i(0, 0, frame_w, frame_h), Vector2i(atlas_index * frame_w, 0))
-
-	# 中間画像への参照を切り、RefCounted に解放させます。
-	q0_frames.clear()
-
-	return _make_result(atlas_img, total_frames, frame_w, frame_h)
-# [build_rotated_from_image]END
+		atlas_img.blit_rect(frame_img, Rect2i(0, 0, frame_w, frame_h), Vector2i(atlas_index * frame_w, row_y))
+# [_blit_quadrants]END
 
 
 # [build_spin]
@@ -305,6 +361,21 @@ static func direction_to_frame_index(direction_no: int, total_frames: int) -> in
 # [direction_to_frame_index]END
 
 
+# [anim_direction_to_frame_index]
+# 処理内容: アニメ付き回転アトラスで、コマ番号と方向番号からフレーム番号を求めます。
+#           anim * 方向数 + (方向番号 >> roughness) を整数演算だけで返します。
+#           方向数を登録時に求めておき、利用側で同じ式を直接計算しても構いません。
+# 引数 anim_index:   コマ番号です（コマ数での折り返しは利用側で行います）。
+# 引数 direction_no: 方向番号です（範囲外は 0〜255 へ折り返します）。
+# 引数 roughness:    生成時の roughness（0〜6）です。
+# 戻り値: フレーム番号です。
+static func anim_direction_to_frame_index(anim_index: int, direction_no: int, roughness: int) -> int:
+	roughness = clampi(roughness, ROUGHNESS_MIN, ROUGHNESS_MAX)
+	var direction_count: int = DIRECTION_RESOLUTION >> roughness
+	return anim_index * direction_count + ((direction_no & (DIRECTION_RESOLUTION - 1)) >> roughness)
+# [anim_direction_to_frame_index]END
+
+
 # [load_source_image]
 # 処理内容: 元画像を Image として読み込みます。インポート済みリソースと、インポート
 #           されていない生ファイル（user:// や絶対パス）の両方に対応します。
@@ -358,22 +429,25 @@ static func get_cache_count() -> int:
 
 # [_make_result]
 # 処理内容: 生成したアトラス画像から、共通の戻り値 Dictionary を組み立てます。
-#           フレームは横一列に並ぶため、フレームi の矩形は (i*w, 0, w, h) です。
-# 引数 atlas_img:    生成したアトラス画像です。
-# 引数 total_frames: フレーム数です。
-# 引数 frame_w:      1フレームの幅です。
-# 引数 frame_h:      1フレームの高さです。
+#           フレームは行優先に並ぶため、行 r・列 c の矩形は (c*w, r*h, w, h)、
+#           フレーム番号は r * columns + c です。rows = 1 なら横一列です。
+# 引数 atlas_img: 生成したアトラス画像です。
+# 引数 columns:   1行あたりのフレーム数です。
+# 引数 frame_w:   1フレームの幅です。
+# 引数 frame_h:   1フレームの高さです。
+# 引数 rows:      行数です（既定 1）。
 # 戻り値: { "texture", "frames", "image", "frame_size", "total_frames" } です。
-static func _make_result(atlas_img: Image, total_frames: int, frame_w: int, frame_h: int) -> Dictionary:
+static func _make_result(atlas_img: Image, columns: int, frame_w: int, frame_h: int, rows: int = 1) -> Dictionary:
 	var frames: Array[Rect2] = []
-	for frame_index in range(total_frames):
-		frames.append(Rect2(float(frame_index * frame_w), 0.0, float(frame_w), float(frame_h)))
+	for row_index in range(rows):
+		for column_index in range(columns):
+			frames.append(Rect2(float(column_index * frame_w), float(row_index * frame_h), float(frame_w), float(frame_h)))
 	return {
 		"texture": ImageTexture.create_from_image(atlas_img),
 		"frames": frames,
 		"image": atlas_img,
 		"frame_size": Vector2i(frame_w, frame_h),
-		"total_frames": total_frames
+		"total_frames": columns * rows
 	}
 # [_make_result]END
 
@@ -410,7 +484,7 @@ static func _measure_diagonal_extent(image: Image) -> Vector2:
 # 引数 crop_rect:   切り取り領域です。
 # 引数 orientation: 元画像の方向番号です。
 # 引数 param_a:     rot なら roughness、spin なら frame_count です。
-# 引数 param_b:     spin の visual_period_dirs です（rot では 0）。
+# 引数 param_b:     spin の visual_period_dirs、rot ではコマ数（1 のときは 0）です。
 # 戻り値: キャッシュキー文字列です。
 static func _make_cache_key(kind: String, image_path: String, crop_rect: Rect2i, orientation: int, param_a: int, param_b: int) -> String:
 	return "%s|%s|%d,%d,%d,%d|%d|%d|%d" % [

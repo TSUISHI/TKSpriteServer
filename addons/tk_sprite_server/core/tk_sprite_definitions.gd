@@ -412,9 +412,23 @@ static func get_frame_count(sprite: Dictionary) -> int:
 		return maxi(int(sprite.get("frame_count", 0)), 0)
 	if layout == LAYOUT_ROTATED:
 		var roughness: int = clampi(int(sprite.get("roughness", 4)), ROUGHNESS_MIN, ROUGHNESS_MAX)
-		return ((DIRECTION_RESOLUTION / 4) >> roughness) * 4
+		var direction_count: int = ((DIRECTION_RESOLUTION / 4) >> roughness) * 4
+		var animation_frame_count: int = maxi(int(sprite.get("frame_count", 1)), 1)
+		return direction_count * animation_frame_count
 	return 0
 # [get_frame_count]END
+
+
+# [get_anim_frame_count]
+# 処理内容: アニメーションのコマ数を返します。rotated は方向数を含めず、元定義の
+#           frame_count のみを返します。それ以外の layout は get_frame_count() と同じです。
+# 引数 sprite: 正規化済みスプライト定義です。
+# 戻り値: アニメーションのコマ数。判定できない場合は 0 です。
+static func get_anim_frame_count(sprite: Dictionary) -> int:
+	if String(sprite.get("layout", LAYOUT_SINGLE)) == LAYOUT_ROTATED:
+		return maxi(int(sprite.get("frame_count", 1)), 1)
+	return get_frame_count(sprite)
+# [get_anim_frame_count]END
 
 
 # [get_tag_range]
@@ -485,9 +499,11 @@ static func validate(defs: Dictionary, atlas_sizes: Dictionary = {}) -> PackedSt
 			var roughness: int = int(sprite.get("roughness", 4))
 			if roughness < ROUGHNESS_MIN or roughness > ROUGHNESS_MAX:
 				messages.append("WARN: " + prefix + "roughness %d は %d〜%d の範囲外です（clampされます）。" % [roughness, ROUGHNESS_MIN, ROUGHNESS_MAX])
+			if sprite.has("frame_count") and int(sprite["frame_count"]) <= 0:
+				messages.append("ERROR: " + prefix + "layout=rotated の frame_count は正の値が必要です。")
 
 		# --- ここから v2 フィールドの検証です。 ---
-		var frame_count: int = get_frame_count(sprite)
+		var frame_count: int = get_anim_frame_count(sprite) if layout == LAYOUT_ROTATED else get_frame_count(sprite)
 
 		var durations: Array = sprite.get("durations", [])
 		if not durations.is_empty() and frame_count > 0 and durations.size() != frame_count:
@@ -526,7 +542,7 @@ static func validate(defs: Dictionary, atlas_sizes: Dictionary = {}) -> PackedSt
 
 # [expand_check_rects]
 # 処理内容: 範囲外チェック用に、スプライト定義が参照する全矩形を列挙します。
-#           rotated/spin は元絵の rect 1つだけをチェック対象にします。
+#           rotated は横に並ぶアニメコマの帯、spin は元絵の rect 1つをチェック対象にします。
 # 引数 sprite: 正規化済みスプライト定義です。
 # 戻り値: チェック対象矩形の Array[Rect2] です。
 static func expand_check_rects(sprite: Dictionary) -> Array[Rect2]:
@@ -535,7 +551,10 @@ static func expand_check_rects(sprite: Dictionary) -> Array[Rect2]:
 		var result: Array[Rect2] = []
 		if sprite.has("rect"):
 			var r: Array = sprite["rect"]
-			result.append(Rect2(float(r[0]), float(r[1]), float(r[2]), float(r[3])))
+			var width: float = float(r[2])
+			if layout == LAYOUT_ROTATED:
+				width *= float(maxi(int(sprite.get("frame_count", 1)), 1))
+			result.append(Rect2(float(r[0]), float(r[1]), width, float(r[3])))
 		return result
 	return build_frames(sprite)
 # [expand_check_rects]END

@@ -110,7 +110,7 @@ O(1) に外します。毎フレームの確保・解放が起きない代わり
 
 Windows x86_64 のバイナリは同梱しています。それ以外のプラットフォームでも動かなくなる
 ことはなく、API も見た目も同じ純 GDScript 実装へ自動的に切り替わります（速度だけが
-違います）。どちらが選ばれたかは `TKSpriteServer.get_backend_name()` で確認できます。
+違います）。どちらが選ばれたかは `TKSpriteServer.get_backend_name(server)` で確認できます。
 
 ## 4. 最初の1体
 
@@ -315,8 +315,24 @@ JSON を手書きする必要もありません。プラグインを有効にす
 
 ```gdscript
 var direction: int = int(velocity.angle() / TAU * 256.0) & 255
-var frame: int = TKSpriteAtlasBuilder.direction_to_frame_index(direction, 3)
+var frame: int = TKSpriteAtlasBuilder.direction_to_frame_index(direction, 32)  # roughness=3 は 32 方向
 _server.update_sprite(_link_id, pos, frame)
+```
+
+羽ばたく鳥や炎を噴くミサイルのように、向きを変えながらアニメもするものは、`rotated` に
+`frame_count` を足します。元絵は `row` と同じくコマを横に並べて描き、アトラスは
+読み込み時に「行 = コマ、列 = 方向」へ並べ替えて生成されます。実行時はコマ番号と方向から
+フレーム番号を整数演算で求めるだけで、回転の負荷はかかりません。
+
+```gdscript
+# 登録時に一度だけ求めておきます。
+const ROUGHNESS := 3
+const DIRS := 256 >> ROUGHNESS   # 32 方向
+
+# 毎フレーム。コマ送りは全体共通の tick から求め、1体ごとにタイマーを持たせません。
+var anim: int = ((tick >> 2) + phase) & 3          # 4 コマ、4 tick ごとに進む
+var frame: int = anim * DIRS + (direction >> ROUGHNESS)
+_server.update_sprite(_link_id, pos, frame, Color.WHITE, -1, -1)
 ```
 
 その場で回るだけのコインやアイテムには、`layout: "spin"` と `frame_count` を指定し、

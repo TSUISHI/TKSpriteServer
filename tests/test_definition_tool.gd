@@ -104,6 +104,13 @@ func run_checks() -> void:
 	tool_instance.ensure_rotation_preview()
 	check(tool_instance.rotation_preview_texture != null, "回転プレビューが生成されていない")
 	check((tool_instance.rotation_preview_frames as Array).size() == 32, "回転プレビューの枚数が 32 でない: %d" % (tool_instance.rotation_preview_frames as Array).size())
+
+	# rotatedでもアニメのコマ数欄を表示し、方向数×コマ数をプレビューします。
+	(sprites[arrow_index] as Dictionary)["frame_count"] = 2
+	tool_instance.invalidate_rotation_preview()
+	tool_instance.update_param_visibility()
+	check((tool_instance.param_rows["frame_count"] as Control).visible, "rotated の frame_count 行が表示されていない")
+	check(tool_instance.get_preview_frame_count() == 64, "rotated のアニメ込みプレビュー枚数が 64 でない: %d" % tool_instance.get_preview_frame_count())
 # [run_checks]END
 
 

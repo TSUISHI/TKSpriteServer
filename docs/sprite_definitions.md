@@ -39,7 +39,7 @@ warning, and the rest of the file still loads.
 | `layout` | String | — | `single` / `row` / `frames` / `rotated` / `spin` |
 | `rect` | `[x, y, w, h]` | — | Source rectangle. Required by every layout except `frames` |
 | `frames` | `[[x, y, w, h], ...]` | — | Explicit rectangles, for `frames` only |
-| `frame_count` | int | — | Frame count for `row` and `spin` |
+| `frame_count` | int | — | Frame count for `row` and `spin`; for `rotated`, the number of animation cels (default `1`) |
 | `draw_size` | `[w, h]` | frame size | On-screen size |
 | `original_orientation` | int | `64` | Direction the source art faces (`rotated` / `spin`) |
 | `roughness` | int | `4` | Generated directions for `rotated`; `0`–`6` |
@@ -66,6 +66,22 @@ spaced or not in one row.
 
 **`rotated`** — one source image at `rect` becomes a full set of directional frames,
 generated at registration time by `TKSpriteAtlasBuilder.build_rotated()`.
+
+With `frame_count`, the `frame_count` cels laid out horizontally from `rect` are read as an
+animation and expanded into an atlas of **rows = cels, columns = directions** (draw the
+source strip exactly like a `row` layout). The frame index is
+`cel * direction_count + direction_column`.
+
+```json
+{ "id": 5, "name": "MISSILE", "atlas": "main", "layout": "rotated",
+  "rect": [0, 64, 16, 16], "frame_count": 4,
+  "original_orientation": 64, "roughness": 3 }
+```
+
+- Total frames are `direction_count * frame_count` (32 × 4 = 128 above).
+- The canvas expansion for 45° clipping is decided once for all cels, so every frame has the same size.
+- `durations` / `offsets` / `tags` count cels (`frame_count`), not directions.
+- Omitting `frame_count` (`1`) gives exactly the same result as a plain single-image rotation.
 
 **`spin`** — one source image becomes an evenly spaced in-place rotation of
 `frame_count` frames, for coins and pickups.
